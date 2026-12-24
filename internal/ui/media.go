@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"io"
 	"mime"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -119,7 +121,7 @@ func (m Model) loadPreviewCmd(key, src string, cols int) tea.Cmd {
 // openCursorAttachment downloads the first attachment of the message under
 // the cursor and opens it with the OS default app.
 func (m Model) openCursorAttachment() (Model, tea.Cmd) {
-	m.mediaErr = nil
+	m.mediaErr, m.mediaStatus = nil, ""
 	msg := m.cursorMessage()
 	if msg == nil || len(msg.Attachments) == 0 {
 		return m, nil
@@ -136,14 +138,17 @@ func (m Model) openCursorAttachment() (Model, tea.Cmd) {
 		if err != nil {
 			return openResultMsg{err: err}
 		}
-		return openResultMsg{err: exec.Command("open", openablePath(path, att)).Start()}
+		if runtime.GOOS == "linux" {
+			return openResultMsg{err: exec.Command("xdg-open", path).Run()}
+		}
+		return openResultMsg{err: exec.Command("open", openablePath(path, att)).Run()}
 	}
 }
 
 // openablePath gives a downloaded asset a file extension when the cache path
 // has none. macOS `open` picks the app from the extension, so an
-// extensionless file lands in an arbitrary default app. The file is linked
-// (or copied) into the temp dir under a name derived from the attachment's
+// extensionless file lands in an arbitrary default app. The file is copied
+// into the temp dir under a private name derived from the attachment's
 // filename or MIME type; with no usable extension the original path is
 // returned unchanged.
 func openablePath(path string, att api.Attachment) string {
@@ -159,21 +164,20 @@ func openablePath(path string, att api.Attachment) string {
 	if ext == "" {
 		return path
 	}
-	linked := filepath.Join(os.TempDir(), "beeper-tui-open-"+filepath.Base(path)+ext)
-	if _, err := os.Stat(linked); err == nil {
-		return linked
-	}
-	if err := os.Link(path, linked); err == nil {
-		return linked
-	}
-	data, err := os.ReadFile(path)
+	out, err := os.CreateTemp("", "rimerelay-open-*"+ext)
 	if err != nil {
 		return path
 	}
-	if err := os.WriteFile(linked, data, 0o600); err != nil {
+	src, err := os.Open(path)
+	if err == nil {
+		_, err = io.Copy(out, src)
+		src.Close()
+	}
+	if closeErr := out.Close(); err != nil || closeErr != nil {
+		os.Remove(out.Name())
 		return path
 	}
-	return linked
+	return out.Name()
 }
 
 // clipboardImageMsg carries the temp-file path of an image pasted with
@@ -184,11 +188,23 @@ type clipboardImageMsg struct {
 	err  error
 }
 
-// pasteClipboardImageCmd extracts an image from the macOS clipboard. A
-// screenshot or copied image lands as PNG data; a file copied in Finder lands
-// as a file reference, which resolves to its original path.
 func pasteClipboardImageCmd() tea.Cmd {
 	return func() tea.Msg {
+		if runtime.GOOS == "linux" {
+			f, err := os.CreateTemp("", "beeper-tui-paste-*.png")
+			if err != nil {
+				return clipboardImageMsg{err: err}
+			}
+			cmd := exec.Command("wl-paste", "--no-newline", "--type", "image/png")
+			cmd.Stdout = f
+			err = cmd.Run()
+			closeErr := f.Close()
+			if err != nil || closeErr != nil {
+				os.Remove(f.Name())
+				return clipboardImageMsg{err: fmt.Errorf("cannot paste PNG; paste a media file path instead")}
+			}
+			return clipboardImageMsg{path: f.Name()}
+		}
 		path := filepath.Join(os.TempDir(), fmt.Sprintf("beeper-tui-paste-%d.png", time.Now().UnixNano()))
 		script := fmt.Sprintf(`set f to open for access POSIX file %q with write permission
 set eof of f to 0
@@ -216,7 +232,8 @@ var mediaExts = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
 	".heic": true, ".tiff": true, ".bmp": true,
 	".mp4": true, ".mov": true, ".webm": true, ".m4a": true, ".mp3": true,
-	".ogg": true, ".wav": true, ".pdf": true,
+	".ogg": true, ".wav": true, ".pdf": true, ".opus": true, ".flac": true,
+	".mkv": true, ".m4v": true, ".aac": true, ".avif": true, ".oga": true,
 }
 
 func isMediaFile(path string) bool {
@@ -224,7 +241,7 @@ func isMediaFile(path string) bool {
 		return false
 	}
 	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
+	return err == nil && info.Mode().IsRegular()
 }
 
 // pastedFilePath recognizes a paste that is a single dragged-in file path,

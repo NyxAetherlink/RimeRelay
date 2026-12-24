@@ -17,7 +17,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if debugLog != nil {
 		defer logSlow(fmt.Sprintf("update %T", msg), time.Now())
 	}
+	if next, cmd, ok := m.updateMediaAction(msg); ok {
+		return next, cmd
+	}
 	switch msg := msg.(type) {
+	case relayYank:
+		if msg.chat == m.currentChatID {
+			m.mediaErr = msg.err
+			m.mediaStatus = "Copied"
+		}
+		return m, nil
 	case chatsLoadedMsg:
 		// Pin the user's selection across the re-sort by chat ID, so unread
 		// chats can float to the top without the cursor jumping to a different
@@ -33,6 +42,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selected = reselectByID(m.chats, selectedID)
 		}
 		m.loadingChats = false
+		if m.mode == ModeList {
+			m = m.selectFirstVisibleChat()
+		}
 		m = m.clampWindow()
 		m, saveCmd := m.maybeSaveCache()
 		return m, tea.Batch(m.previewLoad(), saveCmd)
@@ -179,6 +191,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.chatModel = msg.id
 		return m, nil
 	case tea.KeyPressMsg:
+		if m.paletteOpen() {
+			return m.paletteKey(msg.String(), msg.Text)
+		}
 		if m.mode == ModeInsert {
 			return m.handleInsertKey(msg.String(), msg.Text)
 		}

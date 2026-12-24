@@ -9,6 +9,7 @@
 
 # Built binary (use `go install` or `go build -o` for distribution)
 /beeper-tui
+/rimerelay
 
 # Local spike/experiment binary
 /spike

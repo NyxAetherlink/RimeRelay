@@ -336,14 +336,12 @@ func TestHandleKey_A_ArchivesSelectedChat(t *testing.T) {
 	}
 }
 
-func TestHandleKey_A_ArchivesCurrentConversation(t *testing.T) {
-	m := Model{mode: ModeConversation, currentChatID: "a", chats: []api.Chat{{ID: "a"}}}
-	m2, cmd := m.handleKey("a")
-	if m2.archivingChatID != "a" {
-		t.Errorf("archivingChatID = %q, want a", m2.archivingChatID)
-	}
-	if cmd == nil {
-		t.Error("archive should issue a command")
+func TestHandleKey_A_AttachesWithoutArchivingConversation(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	m := Model{mode: ModeConversation, currentChatID: "a", chats: []api.Chat{{ID: "a"}}, visual: true}
+	next, cmd := m.handleKey("a")
+	if next.archivingChatID != "" || next.mode != ModeInsert || next.visual || cmd == nil {
+		t.Fatal("attachment shortcut must enter compose without archiving")
 	}
 }
 

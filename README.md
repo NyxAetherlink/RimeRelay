@@ -1,179 +1,46 @@
-# beeper-tui
+# RimeRelay
 
-A keyboard-driven terminal UI for [Beeper](https://beeper.com), built on top of the local Beeper Desktop API.
+A keyboard-first unified inbox for Beeper Desktop on Linux. Preview conversations side by side, read in focus mode, and pick attachments without leaving the terminal.
 
-You can read and reply to chats across all your networks, with live updates as messages arrive.
+RimeRelay is an independent fork of [Tazik Shahjahan’s beeper-tui](https://github.com/taziksh/beeper-tui). It uses Beeper Desktop’s local API for account access, messaging and live updates. The `rime` executable does not start the upstream assistant or its background contact sweep.
 
-## How It Works
+## Install
 
-![System design](docs/beeper_tui_system_design.png)
+Use Go 1.26.5 or newer and put `~/.local/bin` on your PATH. Installation creates `rimerelay` and the `rime` shortcut there. Check for existing commands with those names first.
 
-The TUI talks to a locally-running Beeper Desktop on `localhost:23373`: HTTP requests for actions and queries, WebSocket events for live updates. Beeper Desktop handles the bridges and end-to-end encryption to the actual networks.
-
-### Live updates
-
-The inbox is driven by WebSocket events from Beeper Desktop. A 30-second REST poll backstops bridges that emit no events.
-
-As of June 2026, iMessage is the only bridge that emits no events, so iMessage chats can lag by up to 30 seconds. Beeper (Matrix), Discord, Facebook Messenger, Instagram, LinkedIn, Signal, WhatsApp, and X all update instantly.
-
-## Features
-
-- Live inbox: WebSocket events with a 30s polling backstop
-- Tabbed inbox with network logos, unread float-to-top, and a separate section for muted/low-priority chats
-- Conversation view with reply support
-- Yazi-style preview pane (`p`)
-- Archive/unarchive (`a`) and search (`/`)
-- Vim-style navigation throughout (`j`/`k`, `gg`/`G`, `Ctrl-u`/`Ctrl-d`)
-
-## Requirements
-
-- Beeper Desktop running locally with the Developer API enabled (Settings → Developers → Beeper Desktop API). Requires Beeper Desktop v4.1.169+.
-- Go 1.26 or later.
-
-## Run From Source
-
-`make run` builds `./beeper-tui` and execs it — the same binary the PATH
-launcher uses after `make install`.
-
-```bash
-make run
-```
-
-## Install (system-wide command)
-
-Install a `beeper-tui` stub onto your PATH (`~/.local/bin` by default). It
-forwards to this checkout's wrapper, which rebuilds when source is newer than
-the binary and always loads the current `.env` handling:
-
-```bash
+```sh
 make install
+rime
 ```
 
-Then run it from anywhere:
+Open Beeper Desktop, sign in, and enable its Desktop API. By default RimeRelay reads the existing `application beeper-tui` token from the desktop keyring using `secret-tool`. To set one up in Fish, create a token in Beeper’s approved connections settings, then run:
 
-```bash
-beeper-tui
+```fish
+read -s -P 'Beeper token: ' token
+printf %s "$token" | secret-tool store --label='Beeper TUI' application beeper-tui
+set -e token
 ```
 
-Optional:
+This keyring entry is shared with `beep`. Never commit tokens, personal messages or screenshots of your inbox. If Desktop is closed, the launcher looks for `~/AppImages/beeper.appimage` and a systemd user session. Otherwise start Desktop manually.
 
-| Target | What it does |
+## Controls
+
+| Where | Keys |
 | --- | --- |
-| `make install` | Auto-rebuild launcher (recommended for daily use) |
-| `make install-bin` | Static copy of the binary only (re-run after changes) |
-| `make uninstall` | Remove `~/.local/bin/beeper-tui` |
+| Inbox | `j` / `k` move, `l` or Enter opens and marks read, `p` toggles preview, `[` / `]` change tabs, `/` searches, `a` archives |
+| Reader | `h` back, `z` focus, `i` compose, `r` react, `v` select, `y` copy |
+| Media | `a` attach with Yazi, `f` image viewer, Space play, `s` save to Downloads, `o` open externally |
+| Compose | Ctrl+T files, Ctrl+V clipboard PNG, Enter send, Esc discard |
+| Navigation | `?` help, `:` or Ctrl+P commands, `gg` / `G` first / last |
 
-Override install location with `PREFIX` / `BINDIR` if you want (`PREFIX=~/.local` by default). Set `BEEPER_TUI_VERBOSE=1` to print rebuilds.
-## Configuration
+Use `wl-clipboard` for clipboard actions, Yazi for file picking, WezTerm for full-size terminal images and mpv for playback. Media availability depends on the connected network.
 
-The TUI auto-discovers your access token from a locally-running Beeper Desktop.
+## Development
 
-For headless use, set the token explicitly:
+Run `go test ./internal/ui ./internal/api` for the interface and API checks. For an isolated inbox, run `make stub` in one terminal and the following in another:
 
-```bash
-export BEEPER_ACCESS_TOKEN=<token>
+```sh
+env BEEPER_API_BASE_URL=http://127.0.0.1:23374 BEEPER_ACCESS_TOKEN=stub go run ./cmd/rimerelay
 ```
 
-To override the API base URL (rare):
-
-```bash
-export BEEPER_API_BASE_URL=http://localhost:23373
-```
-
-### Assistant model
-
-The chat tab talks to a local model server by default: LM Studio on `localhost:1234`, or Ollama via `BEEPER_LLM_BASE_URL=http://127.0.0.1:11434/v1`.
-
-For stronger answers, switch to [Tinfoil](https://tinfoil.sh) confidential inference:
-
-```bash
-export BEEPER_LLM_PROVIDER=tinfoil
-export TINFOIL_API_KEY=<key>
-```
-
-Or put those lines in `.env` at the repo root, without `export`. It is gitignored, and `make run`, `make eval`, and the installed launcher all load it.
-
-To check the live enclave yourself (no Beeper token, no chat data):
-
-```bash
-make verify-tinfoil
-# or: beeper-tui --verify-tinfoil
-```
-
-That attests `inference.tinfoil.sh` with this binary's Tinfoil SDK, refuses a fake host, and confirms the HTTP client will not send to any other origin. JSON goes to stdout; `PASS`/`FAIL` lines to stderr. Exit 0 only if every probe succeeds.
-
-For a second opinion that does not trust Tinfoil's verifier:
-
-```bash
-scripts/tinfoil-attest-independent.sh
-```
-
-That hashes the attested release file itself, has `gh` verify its Sigstore signature chain back to the publishing GitHub Actions workflow, and compares the measurement in the public transparency log against the one the enclave hardware reported.
-
-Prompts then leave the machine only to an attested enclave the client verifies before sending anything, so the operator cannot read them. On both providers, known contact names, handles, phones, and emails are replaced by opaque session tokens before any model call and restored only for display. Enclave verification fetches attestation metadata from GitHub and Sigstore; no message data is involved.
-
-The same person on several networks is treated as one person: entries merge on matching phone, email, or a shared multi-word name. Common names wait for your call in `identity-merges.yaml` next to your person cards; move a pending name to `approved` or `denied`.
-
-| Variable | Meaning |
-| --- | --- |
-| `BEEPER_LLM_PROVIDER` | `local` (default) or `tinfoil` |
-| `BEEPER_LLM_BASE_URL` | Local server endpoint (default LM Studio's) |
-| `BEEPER_LLM_MODEL` | Model id. Autodetected locally; `deepseek-v4-flash` on Tinfoil |
-| `TINFOIL_API_KEY` | Required by the tinfoil provider |
-| `BEEPER_TUI_ALLOW_REMOTE` | `1` allows any other remote endpoint |
-
-## Keybindings
-
-### Chat list
-
-| Key | Action |
-| --- | --- |
-| `h` / `l` | Switch tab |
-| `j` / `k` | Move selection |
-| `enter` | Open chat |
-| `p` | Toggle preview |
-| `a` | Archive / unarchive |
-| `/` | Search |
-| `q` | Quit |
-
-### Conversation
-
-| Key | Action |
-| --- | --- |
-| `j` / `k` | Scroll |
-| `i` | Reply |
-| `r` | React |
-| `o` | Open attachment |
-| `ctrl+v` | Attach image from clipboard |
-| `a` | Archive |
-| `q` | Back to list |
-
-### Chat (assistant)
-
-| Key | Action |
-| --- | --- |
-| `i` / `enter` | Ask |
-| `esc` | Stop the response / deselect |
-| `n` / `N` | Select next / previous linked name |
-| `enter` | Open selected name's conversation |
-| `tab` / `shift+tab` | Switch tabs |
-| `c` | Clear transcript |
-
-## Roadmap
-
-- [x] Read-only triage
-- [x] Send/reply
-- [x] Live inbox via WebSocket events
-- [ ] Search across chats and messages
-- [ ] Attachments, reactions, replies-to-message, threads, edits, deletes
-- [ ] Chat tab: assistant over chats and messages
-  - [x] Read-only Q&A
-  - [x] Identity redaction: session tokens in every model call
-  - [x] Tinfoil confidential-inference provider
-  - [ ] Send messages
-
-Design specs live in [docs/superpowers/specs](docs/superpowers/specs).
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+The original Go module path is retained for upstream compatibility. See [LICENSE](LICENSE) for the MIT license and original attribution.

@@ -42,7 +42,12 @@ type Model struct {
 	client *api.Client
 	events *ws.Client
 
-	mode Mode
+	mode        Mode
+	palette     relayPalette
+	mediaStatus string
+	visual      bool
+	anchor      int
+	focus       bool
 
 	// live-events connection state
 	conn          ConnState
@@ -137,7 +142,7 @@ type Model struct {
 // New builds the initial model. The chat fetch happens in Init, not here.
 // events may be nil, which disables live updates.
 func New(client *api.Client, events *ws.Client) Model {
-	return Model{client: client, events: events, mode: ModeList, loadingChats: true, failedSends: map[string]failedSend{}, chatFollow: true, chatLinkSel: -1}
+	return Model{client: client, events: events, mode: ModeList, previewOn: true, loadingChats: true, failedSends: map[string]failedSend{}, chatFollow: true, chatLinkSel: -1}
 }
 
 // WithLLM attaches the local-model client backing the chat tab. A nil client

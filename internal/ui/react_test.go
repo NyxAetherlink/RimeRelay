@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/taziksh/beeper-tui/internal/api"
 )
 
@@ -123,14 +124,13 @@ func TestFormatReactions_MarksOwn(t *testing.T) {
 func TestRender_ConversationCursor(t *testing.T) {
 	m := reactModel()
 	out := m.render()
-	if !strings.Contains(out, ">") || !strings.Contains(out, "lunch?") {
-		t.Errorf("conversation missing cursor or message: %q", out)
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, ">") && !strings.Contains(line, "lunch?") {
-			t.Errorf("cursor on wrong line: %q", line)
+	lines := strings.Split(ansi.Strip(out), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, "lunch?") && i > 0 && strings.Contains(lines[i-1], "│▌") {
+			return
 		}
 	}
+	t.Errorf("expected cursor on the sender row above lunch?: %s", out)
 }
 
 func TestEmojiCandidates_ExactSlugFirst(t *testing.T) {

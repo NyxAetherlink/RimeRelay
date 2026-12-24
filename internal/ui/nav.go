@@ -11,15 +11,19 @@ import (
 	"github.com/taziksh/beeper-tui/internal/api"
 )
 
-// visibleRows is how many rows the list/conversation body can show. It reserves
-// two rows (a header and the status bar). Falls back to a minimum of 1 before
-// the first WindowSizeMsg sets height.
 func (m Model) visibleRows() int {
 	r := m.height - 2
-	if r < 1 {
-		return 1
+	if m.roomy() {
+		switch m.mode {
+		case ModeList:
+			r = (r - 2) / 2
+		case ModeConversation, ModeInsert, ModeReact:
+			r -= 4
+		}
+	} else if m.mode == ModeInsert || m.mode == ModeReact {
+		r--
 	}
-	return r
+	return max(1, r)
 }
 
 // maxMsgOffset is the offset that pins the conversation to its bottom: the
@@ -261,13 +265,14 @@ func (m Model) visibleChatIndexes() []int {
 // Landing on the Chat tab enters ModeChat; leaving it returns to ModeList.
 func (m Model) cycleTab(dir int) (Model, tea.Cmd) {
 	cur := 0
-	for i, t := range tabOrder {
+	tabs := m.relayTabs()
+	for i, t := range tabs {
 		if t == m.tab {
 			cur = i
 			break
 		}
 	}
-	m.tab = tabOrder[(cur+dir+len(tabOrder))%len(tabOrder)]
+	m.tab = tabs[(cur+dir+len(tabs))%len(tabs)]
 	if m.tab.chatTab() {
 		return m.enterChatTab()
 	}
@@ -309,6 +314,9 @@ func (m Model) openSelected() (Model, tea.Cmd) {
 		return m, nil
 	}
 	chat := m.chats[m.selected]
+	if m.mode == ModeList && !m.tab.includes(chat) {
+		return m, nil
+	}
 	m.listPos = m.selectedVisibleChatPos(m.visibleChatIndexes())
 	m.mode = ModeConversation
 	m.currentChatID = chat.ID
@@ -325,6 +333,8 @@ func (m Model) backToList() Model {
 	m.archiveErr = nil
 	m.reactErr = nil
 	m.mediaErr = nil
+	m.mediaStatus = ""
+	m.visual = false
 	m.searchQuery = ""
 	m.searchResults = nil
 	m.searchErr = nil
@@ -362,7 +372,7 @@ func (m Model) archiveSelected() (Model, tea.Cmd) {
 	switch m.mode {
 	case ModeList:
 		idx := m.selected
-		if idx < 0 || idx >= len(m.chats) {
+		if idx < 0 || idx >= len(m.chats) || !m.tab.includes(m.chats[idx]) {
 			return m, nil
 		}
 		chatID = m.chats[idx].ID
@@ -512,6 +522,8 @@ func (m Model) handleInsertKey(key, text string) (Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		return m.sendInput()
+	case "ctrl+t":
+		return m.pickFiles()
 	case "ctrl+v":
 		return m, pasteClipboardImageCmd()
 	case "backspace":
@@ -594,11 +606,47 @@ func (m Model) handleKey(key string) (Model, tea.Cmd) {
 		m.pendingG = false
 	}
 	switch key {
+	case "i", "r", "a", "/", "ctrl+p", ":", "?":
+		m.visual = false
+	}
+	if key == "ctrl+p" || key == ":" || key == "?" {
+		return m.openPalette(key == "?")
+	}
+	if m.mode == ModeConversation {
+		switch key {
+		case "v":
+			m.visual = !m.visual
+			m.anchor = m.msgSelected
+			return m, nil
+		case "esc":
+			m.visual = false
+			return m, nil
+		case "y":
+			return m.yankRelay()
+		case "h", "left":
+			m = m.backToList()
+			return m, m.previewLoad()
+		case "a":
+			m.mode = ModeInsert
+			return m.pickFiles()
+		case "space", " ":
+			return m.playMedia()
+		case "s":
+			return m.saveMedia()
+		case "f":
+			return m.viewImage()
+		case "z":
+			m.focus = !m.focus
+			return m.clampWindow(), nil
+		}
+	}
+	switch key {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "q":
 		if m.mode == ModeConversation {
-			return m.backToList(), nil
+			m = m.backToList()
+			return m, m.previewLoad()
 		}
 		return m, tea.Quit
 	case "/":
@@ -615,12 +663,17 @@ func (m Model) handleKey(key string) (Model, tea.Cmd) {
 	case "ctrl+u":
 		m = m.halfPage(-1)
 		return m, m.previewLoad()
-	case "l", "right", "tab":
+	case "l", "right":
+		if m.mode == ModeList {
+			return m.openSelected()
+		}
+		return m, nil
+	case "]", "tab":
 		if m.mode == ModeList {
 			return m.cycleTab(1)
 		}
 		return m, nil
-	case "h", "left", "shift+tab":
+	case "[", "h", "left", "shift+tab":
 		if m.mode == ModeList {
 			return m.cycleTab(-1)
 		}

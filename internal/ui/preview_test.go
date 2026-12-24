@@ -101,9 +101,8 @@ func TestJoinPreview_NarrowTerminalFallsBack(t *testing.T) {
 	m := previewTestModel()
 	m.previewOn = true
 	m.width = 30
-	rows := []string{"row1", "row2"}
-	out := m.joinPreview(rows)
-	if len(out) != 2 || out[0] != "row1" {
-		t.Errorf("narrow terminal should return rows unchanged, got %v", out)
+	out := m.renderList()
+	if !strings.Contains(out, "Alpha") || !strings.Contains(out, "Beta") || strings.Contains(out, "│") {
+		t.Errorf("narrow terminal should show the inbox without a preview: %s", out)
 	}
 }

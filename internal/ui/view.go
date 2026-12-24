@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/taziksh/beeper-tui/internal/api"
 )
@@ -25,6 +26,9 @@ func (m Model) render() string {
 	if m.err != nil {
 		return m.renderOnboarding()
 	}
+	if m.paletteOpen() {
+		return m.renderPalette()
+	}
 	switch m.mode {
 	case ModeConversation, ModeInsert, ModeReact:
 		return m.renderConversation()
@@ -35,58 +39,6 @@ func (m Model) render() string {
 	default:
 		return m.renderList()
 	}
-}
-
-func (m Model) renderList() string {
-	if m.loadingChats {
-		return "Loading chats…\n"
-	}
-	var b strings.Builder
-	b.WriteString(m.tabBar() + "\n")
-	rows := m.listRows()
-	if m.previewOn {
-		rows = m.joinPreview(rows)
-	}
-	for _, row := range rows {
-		b.WriteString(row + "\n")
-	}
-	b.WriteString(m.statusBar())
-	return b.String()
-}
-
-func (m Model) listRows() []string {
-	vr := m.visibleRows()
-	indexes := m.visibleChatIndexes()
-	rows := make([]string, 0, vr)
-	for pos := m.offset; pos < len(indexes) && len(rows) < vr; pos++ {
-		i := indexes[pos]
-		c := m.chats[i]
-		// base carries selection (bold); accent adds the unread color on top, so
-		// a selected unread row renders both bold AND colored.
-		base := lipgloss.NewStyle()
-		if i == m.selected {
-			base = base.Bold(true)
-		}
-		accent := base
-		mark := readGlyph
-		if c.Unread > 0 || c.MarkedUnread {
-			accent = accent.Foreground(accentColor)
-			mark = unreadGlyph
-		}
-		prefix := "  "
-		if i == m.selected {
-			prefix = "> "
-		}
-		line := base.Render(prefix) + accent.Render(mark) +
-			base.Render(" ") + networkGlyph(c.Network) + base.Render(" ") +
-			accent.Render(fmt.Sprintf("%4d", c.Unread)) +
-			base.Render("  "+c.Title)
-		rows = append(rows, line)
-	}
-	if len(indexes) == 0 {
-		rows = append(rows, "  (empty)")
-	}
-	return rows
 }
 
 func (m Model) statusBar() string {
@@ -125,7 +77,7 @@ func (m Model) renderOnboarding() string {
 
 func (m Model) renderSearch() string {
 	var b strings.Builder
-	b.WriteString("SEARCH /" + m.searchQuery + "\n")
+	b.WriteString(rrIce.Bold(true).Render("  SEARCH /") + rrClean(m.searchQuery) + "█\n")
 	if m.searchErr != nil {
 		b.WriteString(wrap(fmt.Sprintf("Error searching messages: %v", m.searchErr), m.width) + "\n")
 		b.WriteString(m.searchStatusBar())
@@ -155,6 +107,10 @@ func (m Model) renderSearch() string {
 			truncate(who, 12),
 			msg.Text,
 		)
+		line = truncate(rrClean(line), m.width)
+		if i == m.searchSelected {
+			line = rrIce.Bold(true).Render(line)
+		}
 		b.WriteString(line + "\n")
 		rows++
 	}
@@ -180,40 +136,6 @@ func (m Model) chatTitle(id string) string {
 	return id
 }
 
-func (m Model) renderConversation() string {
-	var b strings.Builder
-	b.WriteString(m.chatTitle(m.currentChatID) + "\n")
-	if m.convErr != nil {
-		b.WriteString(wrap(fmt.Sprintf("Error loading messages: %v", m.convErr), m.width) + "\n")
-		b.WriteString(m.convStatusBar())
-		return b.String()
-	}
-	if m.loadingMsgs {
-		b.WriteString("Loading messages…\n")
-		b.WriteString(m.convStatusBar())
-		return b.String()
-	}
-	vr := m.visibleRows()
-	used := 0
-	for i := m.msgOffset; i < len(m.messages) && used < vr; i++ {
-		for _, line := range m.messageBlock(i) {
-			if used >= vr {
-				break
-			}
-			b.WriteString(line + "\n")
-			used++
-		}
-	}
-	if m.mode == ModeInsert {
-		b.WriteString("> " + m.composeChips() + m.input + "█\n")
-	}
-	if m.mode == ModeReact {
-		b.WriteString(m.reactPromptLine() + "\n")
-	}
-	b.WriteString(m.convStatusBar())
-	return b.String()
-}
-
 // messageBlock renders one message as its full set of lines: the main row,
 // then attachment rows (inline previews, media labels, voice transcriptions).
 // msgLines and the scroll math count these same lines, so heights stay in
@@ -230,28 +152,53 @@ func (m Model) messageBlock(i int) []string {
 		marker = accentStyle.Render(msgMarker)
 	}
 	prefix := "  "
-	if i == m.msgSelected {
-		prefix = "> "
+	if m.isMarked(i) {
+		prefix = rrIce.Render("▌ ")
 	}
-	line := fmt.Sprintf("%s%s %s  %-12s  %s", prefix, marker, ts, truncate(who, 12), msg.Text)
+	name := rrIce
+	if msg.IsFromMe {
+		name = rrLilac
+	}
+	line := msg.Text
 	if r := formatReactions(msg.Reactions, m.selfUserID()); r != "" {
 		line += "  " + r
 	}
 	if f, ok := m.failedSends[msg.ID]; ok {
 		line += "  ! send failed: " + f.reason + " · R retry"
 	}
-	lines := []string{line}
-	// The cursor's "> " only marks the header row; a selected message's
-	// attachment rows get an accent gutter so the selection visibly covers
-	// the whole block, previews included.
+	header := prefix + marker + " " + name.Bold(true).Render(truncate(rrClean(who), 22)) + "  " + rrDim.Render(ts)
+	lines := []string{header}
+	if m.roomy() {
+		if line != "" {
+			for _, text := range strings.Split(ansi.Hardwrap(ansi.Wordwrap(rrClean(line), m.threadWidth()-6, ""), m.threadWidth()-6, true), "\n") {
+				lines = append(lines, "    "+rrSnow.Render(text))
+			}
+		}
+	} else {
+		if m.width > 8 {
+			text := ansi.Hardwrap(ansi.Wordwrap(rrClean(line), m.width-2, ""), m.width-2, true)
+			if lipgloss.Width(header)+2+lipgloss.Width(text) <= m.width && !strings.Contains(text, "\n") {
+				lines[0] += "  " + text
+			} else if text != "" {
+				for _, part := range strings.Split(text, "\n") {
+					lines = append(lines, "  "+part)
+				}
+			}
+		} else {
+			lines[0] += "  " + rrClean(line)
+		}
+	}
 	gutter := attIndent
-	if i == m.msgSelected {
-		gutter = "    " + accentStyle.Render("▌") + " "
+	if m.isMarked(i) {
+		gutter = "    " + rrIce.Render("▌") + " "
 	}
 	for _, att := range msg.Attachments {
 		for _, l := range m.attachmentLines(msg, att) {
 			lines = append(lines, gutter+strings.TrimPrefix(l, attIndent))
 		}
+	}
+	if m.roomy() {
+		lines = append(lines, "")
 	}
 	return lines
 }
@@ -267,14 +214,18 @@ const attIndent = "      "
 // preview plus label for images, a label with duration for audio and video,
 // and the transcription line for voice notes.
 func (m Model) attachmentLines(msg api.Message, att api.Attachment) []string {
-	name := att.FileName
+	name := rrClean(att.FileName)
 	size := formatBytes(att.FileSize)
 	label := strings.Join(nonEmpty(name, size), " · ")
 	switch {
 	case att.IsVoiceNote:
-		lines := []string{attIndent + "🎤 voice note " + formatDuration(att.Duration)}
+		duration := ""
+		if att.Duration > 0 {
+			duration = " " + formatDuration(att.Duration)
+		}
+		lines := []string{attIndent + rrMint.Render("▶  voice note"+duration) + rrDim.Render("   Space play")}
 		if att.Transcription != "" {
-			lines = append(lines, attIndent+"“"+att.Transcription+"”")
+			lines = append(lines, attIndent+"“"+rrClean(att.Transcription)+"”")
 		}
 		return lines
 	case att.Type == "audio":
@@ -435,7 +386,10 @@ func (m Model) convStatusBar() string {
 		return fmt.Sprintf("NORMAL  react failed: %v", m.reactErr)
 	}
 	if m.mediaErr != nil {
-		return fmt.Sprintf("NORMAL  open failed: %v", m.mediaErr)
+		return fmt.Sprintf("NORMAL  media: %v", m.mediaErr)
+	}
+	if m.mediaStatus != "" {
+		return "NORMAL  " + m.mediaStatus
 	}
 	if m.archivingChatID != "" {
 		return "NORMAL  archiving…"
@@ -454,17 +408,14 @@ func wrap(s string, w int) string {
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
+	return ansi.Truncate(s, max(0, n), "…")
 }
 
 // tabBar renders the tab row, bracketing the active tab and badging Unread and
 // Mentions with their counts.
 func (m Model) tabBar() string {
 	parts := make([]string, 0, len(tabOrder))
-	for _, t := range tabOrder {
+	for _, t := range m.relayTabs() {
 		text := t.label()
 		if t == TabUnread || t == TabMentions {
 			if n := t.count(m.chats); n > 0 {
@@ -473,8 +424,9 @@ func (m Model) tabBar() string {
 		}
 		style := lipgloss.NewStyle()
 		if t == m.tab {
-			text = "[" + text + "]"
-			style = style.Bold(true).Foreground(accentColor)
+			style = rrIce.Bold(true).Underline(true)
+		} else {
+			style = rrDim
 		}
 		parts = append(parts, style.Render(text))
 	}

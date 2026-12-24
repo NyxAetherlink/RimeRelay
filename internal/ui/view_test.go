@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/taziksh/beeper-tui/internal/api"
 )
 
@@ -163,7 +164,7 @@ func TestRender_ConversationLoadError_WordWrapped(t *testing.T) {
 	}
 	out := m.render()
 	for _, line := range strings.Split(out, "\n") {
-		if len([]rune(line)) > 70 {
+		if lipgloss.Width(line) > 70 {
 			t.Errorf("line exceeds width 70 (error not word-wrapped): %q", line)
 		}
 	}
