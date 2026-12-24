@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	credits "github.com/taziksh/beeper-tui"
 	"github.com/taziksh/beeper-tui/internal/api"
 	"github.com/taziksh/beeper-tui/internal/config"
 	"github.com/taziksh/beeper-tui/internal/ui"
@@ -82,6 +83,11 @@ func run() error {
 	return err
 }
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--credits" || os.Args[1] == "--license") {
+		fmt.Println("RimeRelay · Polar Night\nBased on beeper-tui by Tazik Shahjahan · https://github.com/taziksh/beeper-tui")
+		fmt.Print("\n", credits.License)
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "RimeRelay:", err)
 		os.Exit(1)

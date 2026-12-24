@@ -87,16 +87,22 @@ type relayYank struct {
 }
 
 func (m Model) relayHeader() string {
-	brand := rrIce.Bold(true).Render("  ◈ Rime") + rrSnow.Bold(true).Render("Relay")
+	brand := rrLilac.Render("  ╱") + rrIce.Render("╲╱╲ ") + rrSnow.Bold(true).Render("RimeRelay")
 	tabs := m.tabBar()
-	if lipgloss.Width(tabs)+20 > m.width {
+	if lipgloss.Width(tabs)+29 > m.width {
 		tabs = rrIce.Bold(true).Render(m.tab.label())
 	}
 	state := ""
 	if m.conn == connConnected {
 		state = rrMint.Render("● Live  ")
 	}
-	return rrFit(brand+"    "+tabs, m.width-lipgloss.Width(state)) + state
+	if m.width < 36 {
+		brand = ""
+		state = ""
+	} else {
+		brand += "    "
+	}
+	return rrFit(brand+tabs, m.width-lipgloss.Width(state)) + state
 }
 func (m Model) relayFooter(status, keys string) string {
 	mode, msg, _ := strings.Cut(status, "  ")
@@ -127,10 +133,7 @@ func (m Model) relayRows(w, h int) []string {
 	if len(indexes) == 0 {
 		return []string{rrDim.Render("  No conversations")}
 	}
-	step := 1
-	if m.roomy() {
-		step = 2
-	}
+	step := m.chatStride()
 	start := m.offset
 	if m.mode != ModeList {
 		if pos := m.selectedVisibleChatPos(indexes); pos >= 0 {
@@ -165,15 +168,36 @@ func (m Model) relayRows(w, h int) []string {
 			title = rrClean(c.Network)
 		}
 		prefix := edge + networkGlyph(c.Network) + "  "
-		rows = append(rows, rrFit(prefix+name.Render(truncate(title, max(1, w-7-lipgloss.Width(count)))), w-lipgloss.Width(count)-1)+rrMint.Render(count))
-		if step == 2 {
+		stamp := ""
+		if step > 1 && !c.LastActive.IsZero() {
+			local := c.LastActive.Local()
+			stamp = local.Format("02 Jan")
+			if sameDay(local, time.Now()) {
+				stamp = local.Format("15:04")
+			}
+		}
+		if step == 1 {
+			stamp = count
+		}
+		labelWidth := max(1, w-7-lipgloss.Width(stamp))
+		if selected {
+			tint := lipgloss.Color("#203B52")
+			name = name.Background(tint)
+			sub = sub.Background(tint)
+		}
+		rows = append(rows, prefix+name.Render(rrFit(truncate(title, labelWidth), labelWidth))+" "+rrDim.Render(stamp))
+		if step > 1 {
 			summary := rrClean(c.Preview)
 			if summary == "" {
 				summary = rrClean(c.Network)
 			} else if c.LastFromMe {
 				summary = "You: " + summary
 			}
-			rows = append(rows, edge+"   "+sub.Render(truncate(summary, w-7)))
+			space := max(1, w-7-lipgloss.Width(count))
+			rows = append(rows, edge+"   "+sub.Render(rrFit(truncate(summary, space), space))+" "+rrMint.Bold(true).Render(count))
+		}
+		if step == 3 {
+			rows = append(rows, "")
 		}
 	}
 	return rows
@@ -190,7 +214,7 @@ func (m Model) relayFrame(body []string, footer string) string {
 	}
 	lines := []string{m.relayHeader()}
 	if m.roomy() {
-		lines = append(lines, rrRule.Render(strings.Repeat("─", m.width)))
+		lines = append(lines, m.horizon(true))
 	}
 	for i := range h {
 		l, r := "", ""
@@ -206,7 +230,7 @@ func (m Model) relayFrame(body []string, footer string) string {
 		lines = append(lines, ansi.Truncate(r, m.width, ""))
 	}
 	if m.roomy() {
-		lines = append(lines, rrRule.Render(strings.Repeat("─", m.width)))
+		lines = append(lines, m.horizon(false))
 	}
 	lines = append(lines, footer)
 	return strings.Join(lines, "\n")
@@ -239,7 +263,11 @@ func (m Model) renderConversation() string {
 	header := "  " + rrSnow.Bold(true).Render(title) + "   " + rrDim.Render(net)
 	lines := []string{}
 	if m.roomy() {
-		lines = append(lines, header)
+		position := ""
+		if len(m.messages) > 0 {
+			position = fmt.Sprintf("%d / %d", m.msgSelected+1, len(m.messages))
+		}
+		lines = append(lines, polarHeading(title, net, position, m.threadWidth()), "")
 	}
 	vr := m.visibleRows()
 	var body []string
@@ -260,20 +288,26 @@ func (m Model) renderConversation() string {
 		lines = append(lines, "")
 	}
 	keys := "h inbox   i write   a attach   r react   v select   z focus   ? keys   : commands"
-	compose := rrDim.Render("  i  Write a message…")
+	compose := rrDim.Render("  Message " + truncate(title, m.threadWidth()-20) + "…")
 	if m.msgSelected >= 0 && m.msgSelected < len(m.messages) && len(m.messages[m.msgSelected].Attachments) > 0 {
 		keys = "Space play   f image   o open   s save   i write   h inbox   ? keys"
 	}
 	if m.mode == ModeInsert {
 		draft := rrClean(m.composeChips() + m.input)
-		compose = "  > " + ansi.TruncateLeft(draft, max(0, lipgloss.Width(draft)-m.threadWidth()+6), "…") + rrLilac.Render("█")
+		available := m.threadWidth() - 6
+		if m.roomy() {
+			available -= 6
+		}
+		compose = "  > " + ansi.TruncateLeft(draft, max(0, lipgloss.Width(draft)-available), "…") + rrLilac.Render("█")
 		keys = "Enter send   Ctrl+t files   Ctrl+v PNG   Esc cancel"
 	}
 	if m.mode == ModeReact {
 		compose = m.reactPromptLine()
 		keys = "Tab choose   Enter react   Esc cancel"
 	}
-	if m.roomy() || m.mode != ModeConversation {
+	if m.roomy() {
+		lines = append(lines, m.composerRows(compose)...)
+	} else if m.mode != ModeConversation {
 		lines = append(lines, compose)
 	}
 	footer := m.relayFooter(m.convStatusBar(), keys)
@@ -288,7 +322,7 @@ func (m Model) previewLines(w, h int) []string {
 		return nil
 	}
 	c := m.chats[m.selected]
-	lines := []string{"  " + rrSnow.Bold(true).Render(rrClean(c.Title)) + "   " + rrDim.Render(rrClean(c.Network)), ""}
+	lines := []string{polarHeading(rrClean(c.Title), rrClean(c.Network), "Preview", w), ""}
 	if err := m.previewErr[c.ID]; err != nil {
 		return append(lines, "  "+rrClean(err.Error()))
 	}
@@ -299,18 +333,44 @@ func (m Model) previewLines(w, h int) []string {
 	if len(msgs) == 0 {
 		return append(lines, "  No messages yet")
 	}
-	for _, msg := range msgs[max(0, len(msgs)-(h-2)/3):] {
+	// Use the reader's typography without triggering downloads or read receipts.
+	m.messages = msgs
+	m.msgSelected = -1
+	m.currentChatID = c.ID
+	m.visual = false
+	m.msgOffset = 0
+	var recent [][]string
+	available := h - 2
+	for i := len(msgs) - 1; i >= 0 && available > 0; i-- {
+		msg := msgs[i]
 		who := msg.SenderName
 		ink := rrIce
 		if msg.IsFromMe {
 			who = "You"
 			ink = rrLilac
 		}
-		text := rrClean(msg.Text)
-		if text == "" && len(msg.Attachments) > 0 {
-			text = "◇  " + rrClean(msg.Attachments[0].Type+"  "+msg.Attachments[0].FileName)
+		text := msg.Text
+		for _, a := range msg.Attachments {
+			if text != "" {
+				text += "\n"
+			}
+			text += "◇  " + a.Type + "  " + a.FileName
 		}
-		lines = append(lines, "  "+ink.Bold(true).Render(rrClean(who))+rrDim.Render("   "+formatMessageTime(msg.Timestamp, time.Now())), "  "+rrSnow.Render(truncate(text, w-4)), "")
+		block := m.polarMessage(i, who, text, "--:--", "  ", " ", ink)
+		if len(block) == 0 {
+			continue
+		}
+		if !m.grouped(i + 1) {
+			block = append(block, "")
+		}
+		if len(block) > available && len(recent) > 0 {
+			break
+		}
+		recent = append(recent, block[:min(available, len(block))])
+		available -= len(block)
+	}
+	for i := len(recent) - 1; i >= 0; i-- {
+		lines = append(lines, recent[i]...)
 	}
 	return lines
 }

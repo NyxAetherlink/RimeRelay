@@ -4,6 +4,8 @@ A keyboard-first unified inbox for Beeper Desktop on Linux. Preview conversation
 
 RimeRelay is an independent fork of [Tazik Shahjahan’s beeper-tui](https://github.com/taziksh/beeper-tui). It uses Beeper Desktop’s local API for account access, messaging and live updates. The `rime` executable does not start the upstream assistant or its background contact sweep.
 
+The private repository preserves the original project's history and [MIT licence](LICENSE) independently of GitHub's fork network. Run `rime --credits` to read the upstream attribution and licence offline, without connecting to Beeper.
+
 ## Install
 
 Use Go 1.26.5 or newer and put `~/.local/bin` on your PATH. Installation creates `rimerelay` and the `rime` shortcut there. Check for existing commands with those names first.

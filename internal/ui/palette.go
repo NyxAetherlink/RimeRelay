@@ -153,7 +153,12 @@ func (m Model) renderPalette() string {
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("#859AB4"))
 	label := lipgloss.NewStyle().Foreground(lipgloss.Color("#DFEAF6"))
 
+	framed := m.width >= 62 && m.height >= 12
 	width := min(m.width, 54)
+	height := m.height
+	if framed {
+		height -= 4
+	}
 	var lines []string
 	add := func(line string) { lines = append(lines, ansi.Truncate(line, width, "…")) }
 	title, context := "Commands", "Chats"
@@ -183,8 +188,12 @@ func (m Model) renderPalette() string {
 		}
 		add(prompt)
 	}
-	footer := m.height-len(lines) >= 2
-	rows := m.height - len(lines)
+	credit := p.help && height >= 8 && width >= 47
+	if credit {
+		height -= 2
+	}
+	footer := height-len(lines) >= 2
+	rows := height - len(lines)
 	if footer {
 		rows--
 	}
@@ -211,6 +220,14 @@ func (m Model) renderPalette() string {
 		}
 		add(muted.Render(hint))
 	}
-	body := lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Top, body)
+	if credit {
+		add("")
+		add(muted.Render("Based on beeper-tui by ") + ice.Render("Tazik Shahjahan") + muted.Render(" · MIT"))
+	}
+	box := lipgloss.NewStyle().Width(width)
+	if framed {
+		box = box.Width(width+6).Padding(1, 2).Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#548297"))
+	}
+	body := box.Render(strings.Join(lines, "\n"))
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, body)
 }

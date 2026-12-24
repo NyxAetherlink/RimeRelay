@@ -20,8 +20,8 @@ import (
 
 // Preview geometry. Width also adapts down to the terminal at load time.
 const (
-	previewMaxCols = 40
-	previewMaxRows = 9
+	previewMaxCols = 58
+	previewMaxRows = 16
 )
 
 // mediaPreview is one attachment's rendered inline preview. A nil lines slice
@@ -70,13 +70,7 @@ func (m *Model) loadPreviewsCmd() tea.Cmd {
 	if m.mediaPreviews == nil {
 		m.mediaPreviews = map[string]mediaPreview{}
 	}
-	cols := previewMaxCols
-	if m.width > 0 && m.width-16 < cols {
-		cols = m.width - 16
-	}
-	if cols < 8 {
-		cols = 8
-	}
+	cols := max(8, min(previewMaxCols, m.threadWidth()-9))
 	var cmds []tea.Cmd
 	for _, msg := range m.messages {
 		for _, att := range msg.Attachments {
@@ -114,7 +108,8 @@ func (m Model) loadPreviewCmd(key, src string, cols int) tea.Cmd {
 		if err != nil {
 			return mediaPreviewMsg{key: key, err: err}
 		}
-		return mediaPreviewMsg{key: key, lines: renderHalfBlocks(img, cols, previewMaxRows)}
+		rows := max(2, min(previewMaxRows, m.visibleRows()-5))
+		return mediaPreviewMsg{key: key, lines: renderHalfBlocks(img, cols, rows)}
 	}
 }
 

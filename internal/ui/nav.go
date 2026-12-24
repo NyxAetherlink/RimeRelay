@@ -16,9 +16,9 @@ func (m Model) visibleRows() int {
 	if m.roomy() {
 		switch m.mode {
 		case ModeList:
-			r = (r - 2) / 2
+			r = (r - 2) / m.chatStride()
 		case ModeConversation, ModeInsert, ModeReact:
-			r -= 4
+			r -= 7
 		}
 	} else if m.mode == ModeInsert || m.mode == ModeReact {
 		r--

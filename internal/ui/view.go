@@ -169,11 +169,7 @@ func (m Model) messageBlock(i int) []string {
 	header := prefix + marker + " " + name.Bold(true).Render(truncate(rrClean(who), 22)) + "  " + rrDim.Render(ts)
 	lines := []string{header}
 	if m.roomy() {
-		if line != "" {
-			for _, text := range strings.Split(ansi.Hardwrap(ansi.Wordwrap(rrClean(line), m.threadWidth()-6, ""), m.threadWidth()-6, true), "\n") {
-				lines = append(lines, "    "+rrSnow.Render(text))
-			}
-		}
+		lines = m.polarMessage(i, who, line, ts, prefix, marker, name)
 	} else {
 		if m.width > 8 {
 			text := ansi.Hardwrap(ansi.Wordwrap(rrClean(line), m.width-2, ""), m.width-2, true)
@@ -197,7 +193,7 @@ func (m Model) messageBlock(i int) []string {
 			lines = append(lines, gutter+strings.TrimPrefix(l, attIndent))
 		}
 	}
-	if m.roomy() {
+	if m.roomy() && !m.grouped(i+1) {
 		lines = append(lines, "")
 	}
 	return lines
@@ -233,7 +229,7 @@ func (m Model) attachmentLines(msg api.Message, att api.Attachment) []string {
 	case att.Type == "video":
 		return []string{attIndent + strings.Join(nonEmpty("🎬 video "+formatDuration(att.Duration), label, "o: open"), " · ")}
 	case previewable(att):
-		caption := strings.Join(nonEmpty("🖼", label, "o: open"), " ")
+		caption := strings.Join(nonEmpty(rrIce.Render("◇"), label, rrDim.Render(" f: expand  o: open")), " ")
 		pv, ok := m.mediaPreviews[previewKey(msg, att)]
 		switch {
 		case ok && len(pv.lines) > 0:
@@ -292,11 +288,14 @@ func chipKind(path string) string {
 // reactPromptLine shows the numbered quick-pick slots, the free-typed query,
 // and its fuzzy-search matches with the tab-selected one bracketed.
 func (m Model) reactPromptLine() string {
-	parts := make([]string, 0, maxReactSlots)
-	for i, k := range m.reactSlots() {
-		parts = append(parts, fmt.Sprintf("%d %s", i+1, k))
+	if m.reactInput == "" {
+		parts := make([]string, 0, maxReactSlots)
+		for i, k := range m.reactSlots() {
+			parts = append(parts, fmt.Sprintf("%d %s", i+1, k))
+		}
+		return "react: " + strings.Join(parts, "  ") + " · █"
 	}
-	line := "react: " + strings.Join(parts, "  ") + " · " + m.reactInput + "█"
+	line := "  " + m.reactInput + "█"
 	cands := emojiCandidates(m.reactInput, maxEmojiCandidates)
 	if len(cands) == 0 {
 		return line
@@ -424,7 +423,8 @@ func (m Model) tabBar() string {
 		}
 		style := lipgloss.NewStyle()
 		if t == m.tab {
-			style = rrIce.Bold(true).Underline(true)
+			style = rrBadge
+			text = " " + text + " "
 		} else {
 			style = rrDim
 		}
