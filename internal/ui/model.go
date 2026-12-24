@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/taziksh/beeper-tui/internal/api"
 	"github.com/taziksh/beeper-tui/internal/identity"
 	"github.com/taziksh/beeper-tui/internal/llm"
@@ -84,7 +85,10 @@ type Model struct {
 
 	// media state
 	mediaPreviews map[string]mediaPreview // rendered inline previews keyed by attachment
-	mediaErr      error                   // open/preview error, shown in the conversation status bar
+	decoding      int
+	imageSupport  tea.ImageSupportMsg
+	motion        aurora
+	mediaErr      error // open/preview error, shown in the conversation status bar
 
 	// compose state (INSERT mode)
 	input       string
@@ -142,7 +146,7 @@ type Model struct {
 // New builds the initial model. The chat fetch happens in Init, not here.
 // events may be nil, which disables live updates.
 func New(client *api.Client, events *ws.Client) Model {
-	return Model{client: client, events: events, mode: ModeList, previewOn: true, loadingChats: true, failedSends: map[string]failedSend{}, chatFollow: true, chatLinkSel: -1}
+	return Model{client: client, events: events, mode: ModeList, previewOn: true, loadingChats: true, failedSends: map[string]failedSend{}, chatFollow: true, chatLinkSel: -1, motion: newAurora()}
 }
 
 // WithLLM attaches the local-model client backing the chat tab. A nil client

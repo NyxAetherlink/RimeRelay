@@ -237,7 +237,7 @@ func (m Model) relayFrame(body []string, footer string) string {
 }
 func (m Model) renderList() string {
 	if m.loadingChats {
-		return m.relayHeader() + "\n\n  Loading chats…"
+		return m.relayHeader() + "\n\n  " + m.busyLabel("Loading chats…")
 	}
 	h := max(1, m.height-2)
 	if m.roomy() {
@@ -251,7 +251,7 @@ func (m Model) renderList() string {
 	}
 	return m.relayFrame(body, m.relayFooter(m.statusBar(), "j/k move   l open   / search   [/] tabs   p preview   ? keys   Ctrl+p commands"))
 }
-func (m Model) renderConversation() string {
+func (m Model) renderConversation(images *[]tea.Image) string {
 	title := rrClean(m.chatTitle(m.currentChatID))
 	net := ""
 	for _, c := range m.chats {
@@ -275,12 +275,12 @@ func (m Model) renderConversation() string {
 	case m.convErr != nil:
 		body = strings.Split(wrap("Error loading messages:\n"+rrClean(m.convErr.Error()), m.threadWidth()), "\n")
 	case m.loadingMsgs:
-		body = []string{"  Loading messages…"}
+		body = []string{"  " + m.busyLabel("Loading messages…")}
 	case len(m.messages) == 0:
 		body = []string{rrDim.Render("  No messages yet")}
 	default:
 		for i := m.msgOffset; i < len(m.messages) && len(body) < vr; i++ {
-			body = append(body, m.messageBlock(i)...)
+			body = append(body, m.messageRows(i, len(body), images)...)
 		}
 	}
 	lines = append(lines, body[:min(vr, len(body))]...)
@@ -328,7 +328,7 @@ func (m Model) previewLines(w, h int) []string {
 	}
 	msgs, ok := m.previewCache[c.ID]
 	if !ok {
-		return append(lines, "  loading…")
+		return append(lines, "  "+m.busyLabel("loading…"))
 	}
 	if len(msgs) == 0 {
 		return append(lines, "  No messages yet")

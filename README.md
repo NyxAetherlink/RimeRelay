@@ -2,9 +2,11 @@
 
 A keyboard-first unified inbox for Beeper Desktop on Linux. Preview conversations side by side, read in focus mode, and pick attachments without leaving the terminal.
 
+![RimeRelay in WezTerm displaying a mountain image inline in a synthetic chat](docs/rimerelay.webp)
+
 RimeRelay is an independent fork of [Tazik Shahjahan’s beeper-tui](https://github.com/taziksh/beeper-tui). It uses Beeper Desktop’s local API for account access, messaging and live updates. The `rime` executable does not start the upstream assistant or its background contact sweep.
 
-The private repository preserves the original project's history and [MIT licence](LICENSE) independently of GitHub's fork network. Run `rime --credits` to read the upstream attribution and licence offline, without connecting to Beeper.
+This repository preserves the original project's history and [MIT licence](LICENSE) independently of GitHub's fork network. Run `rime --credits` to read the upstream attribution and licence offline, without connecting to Beeper.
 
 ## Install
 
@@ -35,7 +37,9 @@ This keyring entry is shared with `beep`. Never commit tokens, personal messages
 | Compose | Ctrl+T files, Ctrl+V clipboard PNG, Enter send, Esc discard |
 | Navigation | `?` help, `:` or Ctrl+P commands, `gg` / `G` first / last |
 
-Use `wl-clipboard` for clipboard actions, Yazi for file picking, WezTerm for full-size terminal images and mpv for playback. Media availability depends on the connected network.
+Open a conversation in WezTerm to see inline images. Bubble Tea detects terminal graphics support and falls back to coloured cells on text-only terminals. A multiplexer can limit graphics support; try a direct WezTerm pane. Press `f` for a larger view. Use `wl-clipboard` for clipboard actions, Yazi for file picking and mpv for playback. Media availability depends on the connected network.
+
+The aurora along the top divider follows navigation, then settles. Run `env RIME_REDUCE_MOTION=1 rime` to disable movement and loading animations.
 
 ## Development
 

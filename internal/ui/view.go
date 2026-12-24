@@ -14,7 +14,12 @@ import (
 )
 
 func (m Model) View() tea.View {
-	v := tea.NewView(m.render())
+	var v tea.View
+	if m.err == nil && !m.paletteOpen() && (m.mode == ModeConversation || m.mode == ModeInsert || m.mode == ModeReact) {
+		v.Content = m.renderConversation(&v.Images)
+	} else {
+		v.Content = m.render()
+	}
 	v.AltScreen = true
 	return v
 }
@@ -31,7 +36,7 @@ func (m Model) render() string {
 	}
 	switch m.mode {
 	case ModeConversation, ModeInsert, ModeReact:
-		return m.renderConversation()
+		return m.renderConversation(nil)
 	case ModeSearch:
 		return m.renderSearch()
 	case ModeChat, ModeChatInsert:
@@ -141,6 +146,10 @@ func (m Model) chatTitle(id string) string {
 // msgLines and the scroll math count these same lines, so heights stay in
 // sync with what renders.
 func (m Model) messageBlock(i int) []string {
+	return m.messageRows(i, 0, nil)
+}
+
+func (m Model) messageRows(i, row int, images *[]tea.Image) []string {
 	msg := m.messages[i]
 	who := msg.SenderName
 	if msg.IsFromMe {
@@ -189,6 +198,17 @@ func (m Model) messageBlock(i int) []string {
 		gutter = "    " + rrIce.Render("▌") + " "
 	}
 	for _, att := range msg.Attachments {
+		if previewable(att) {
+			if pic := m.mediaPreviews[previewKey(msg, att)].pic; pic != nil {
+				box := m.imageBox(pic, row+len(lines))
+				if images != nil && box.Y < box.Clip.Max.Y {
+					*images = append(*images, box)
+				}
+				for range box.Height {
+					lines = append(lines, gutter)
+				}
+			}
+		}
 		for _, l := range m.attachmentLines(msg, att) {
 			lines = append(lines, gutter+strings.TrimPrefix(l, attIndent))
 		}
@@ -232,16 +252,12 @@ func (m Model) attachmentLines(msg api.Message, att api.Attachment) []string {
 		caption := strings.Join(nonEmpty(rrIce.Render("◇"), label, rrDim.Render(" f: expand  o: open")), " ")
 		pv, ok := m.mediaPreviews[previewKey(msg, att)]
 		switch {
-		case ok && len(pv.lines) > 0:
-			lines := make([]string, 0, len(pv.lines)+1)
-			for _, l := range pv.lines {
-				lines = append(lines, attIndent+l)
-			}
-			return append(lines, attIndent+caption)
+		case ok && pv.pic != nil:
+			return []string{attIndent + caption}
 		case ok && pv.err != nil:
 			return []string{attIndent + caption + " · preview unavailable"}
 		default:
-			return []string{attIndent + caption + " · loading…"}
+			return []string{attIndent + m.busyLabel("loading…") + "  " + caption}
 		}
 	default:
 		return []string{attIndent + strings.Join(nonEmpty("📎", label, "o: open"), " ")}

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"charm.land/bubbles/v2/spinner"
 	"fmt"
+	"math"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,6 +16,39 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch tick := msg.(type) {
+	case skyFrame:
+		a := &m.motion
+		a.location, a.velocity = glide.Update(a.location, a.velocity, a.target)
+		if math.Abs(a.location-a.target) < 0.002 && math.Abs(a.velocity) < 0.025 {
+			a.location, a.velocity, a.running = a.target, 0, false
+			return m, nil
+		}
+		return m, nextSky()
+	case spinner.TickMsg:
+		if !m.busy() {
+			m.motion.spinning = false
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.motion.spinner, cmd = m.motion.spinner.Update(tick)
+		return m, cmd
+	}
+	next, cmd := m.handleEvent(msg)
+	var previews tea.Cmd
+	switch msg.(type) {
+	case messagesLoadedMsg, messagesRefreshedMsg, mediaPreviewMsg, tea.WindowSizeMsg, tea.ImageSupportMsg, wsEventMsg:
+		previews = next.loadPreviewsCmd()
+	default:
+		if next.msgOffset != m.msgOffset || next.mode != m.mode || next.focus != m.focus {
+			previews = next.loadPreviewsCmd()
+		}
+	}
+	motion := next.animate(m)
+	return next, tea.Batch(cmd, previews, motion)
+}
+
+func (m Model) handleEvent(msg tea.Msg) (Model, tea.Cmd) {
 	if debugLog != nil {
 		defer logSlow(fmt.Sprintf("update %T", msg), time.Now())
 	}
@@ -52,7 +87,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyPreviewLoaded(msg), nil
 	case wsEventMsg:
 		m, cmd := m.applyWSEvent(msg.event)
-		return m, tea.Batch(cmd, m.loadPreviewsCmd(), m.waitForWSEvent())
+		return m, tea.Batch(cmd, m.waitForWSEvent())
 	case contactsLoadedMsg:
 		return m.applyContactsLoaded(msg.contacts), nil
 	case chatRefreshedMsg:
@@ -62,7 +97,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyPollTick()
 	case messagesRefreshedMsg:
 		m = m.applyMessagesRefreshed(msg)
-		return m, m.loadPreviewsCmd()
+		return m, nil
 	case messagesLoadedMsg:
 		if msg.chatID == m.currentChatID {
 			m.messages = msg.messages
@@ -78,7 +113,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.msgOffset = m.maxMsgOffset()
 			}
 		}
-		return m, m.loadPreviewsCmd()
+		return m, nil
 	case searchLoadedMsg:
 		if m.mode == ModeSearch && msg.query == m.searchQuery {
 			m.searchResults = msg.results
@@ -91,11 +126,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case selfUsersLoadedMsg:
 		m.selfUsers = msg.users
 		return m, nil
+	case tea.ImageSupportMsg:
+		m.imageSupport = msg
+		return m.clampWindow(), nil
 	case mediaPreviewMsg:
-		if m.mediaPreviews == nil {
-			m.mediaPreviews = map[string]mediaPreview{}
+		m.decoding = max(0, m.decoding-1)
+		if _, wanted := m.mediaPreviews[msg.key]; !wanted {
+			return m, nil
 		}
-		m.mediaPreviews[msg.key] = mediaPreview{lines: msg.lines, err: msg.err}
+		m.mediaPreviews[msg.key] = mediaPreview{pic: msg.pic, err: msg.err}
 		// A finished preview changes message heights; re-pin the window.
 		return m.clampWindow(), nil
 	case openResultMsg:

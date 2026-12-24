@@ -32,14 +32,18 @@ func polarHeading(title, network, detail string, w int) string {
 
 func (m Model) horizon(top bool) string {
 	w := m.rail()
-	if w == 0 {
-		return rrRule.Render(strings.Repeat("─", m.width))
+	rule := strings.Repeat("─", m.width)
+	if w > 0 {
+		join := "┴"
+		if top {
+			join = "┬"
+		}
+		rule = strings.Repeat("─", w) + join + strings.Repeat("─", m.width-w-1)
 	}
-	join := "┴"
 	if top {
-		join = "┬"
+		return m.skyLine(rule)
 	}
-	return rrRule.Render(strings.Repeat("─", w) + join + strings.Repeat("─", m.width-w-1))
+	return rrRule.Render(rule)
 }
 
 // Only join adjacent messages when both sides have reliable sender and time information.

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image"
-	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,27 +11,25 @@ import (
 	"github.com/taziksh/beeper-tui/internal/api"
 )
 
-func TestRenderHalfBlocks_HalvesHeightAndCapsWidth(t *testing.T) {
-	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
-	for y := 0; y < 8; y++ {
-		for x := 0; x < 8; x++ {
-			img.Set(x, y, color.RGBA{R: 200, A: 0xff})
+func TestNativePreviewClipsToReaderAndHidesUnderPalette(t *testing.T) {
+	pic := image.NewRGBA(image.Rect(0, 0, 320, 900))
+	m := Model{width: 106, height: 30, mode: ModeConversation,
+		messages:      []api.Message{{Attachments: []api.Attachment{{Type: "img", ID: "photo"}}}},
+		mediaPreviews: map[string]mediaPreview{"photo": {pic: pic}}}
+	for _, width := range []int{106, 44} {
+		m.width = width
+		v := m.View()
+		if len(v.Images) != 1 || v.Images[0].Image != pic {
+			t.Fatal("decoded picture missing from conversation")
+		}
+		box := v.Images[0]
+		if box.X < m.rail() || box.X+box.Width > width || box.Y < 1 || box.Y+box.Height > box.Clip.Max.Y || box.Clip.Max.Y >= m.height {
+			t.Fatalf("picture overlaps chrome at width %d: %+v", width, box.Clip)
 		}
 	}
-	lines := renderHalfBlocks(img, 8, 10)
-	if len(lines) != 4 {
-		t.Fatalf("got %d rows, want 4 (8px tall image at two pixels per row)", len(lines))
-	}
-	if !strings.Contains(lines[0], "▀") {
-		t.Errorf("rows should be drawn with half blocks, got %q", lines[0])
-	}
-}
-
-func TestRenderHalfBlocks_TallImageRespectsMaxRows(t *testing.T) {
-	img := image.NewRGBA(image.Rect(0, 0, 10, 100))
-	lines := renderHalfBlocks(img, 40, 9)
-	if len(lines) != 9 {
-		t.Errorf("got %d rows, want the 9-row cap", len(lines))
+	m, _ = m.openPalette(true)
+	if len(m.View().Images) != 0 {
+		t.Fatal("photo leaked through help")
 	}
 }
 
@@ -70,13 +67,11 @@ func TestMessageBlock_ImageAttachmentShowsLoadingThenPreview(t *testing.T) {
 		t.Errorf("loading line = %q, want filename and loading marker", block[1])
 	}
 
-	m.mediaPreviews = map[string]mediaPreview{"mxc://x/1": {lines: []string{"row1", "row2"}}}
-	block = m.messageBlock(0)
-	if len(block) != 4 {
-		t.Fatalf("block = %v, want main + 2 preview rows + caption", block)
-	}
-	if !strings.Contains(block[3], "2.0 MB") || !strings.Contains(block[3], "o: open") {
-		t.Errorf("caption = %q, want size and open hint", block[3])
+	m.width, m.height = 60, 20
+	m.mediaPreviews = map[string]mediaPreview{"mxc://x/1": {pic: image.NewRGBA(image.Rect(0, 0, 80, 40))}}
+	v := m.View()
+	if len(v.Images) != 1 || !strings.Contains(v.Content, "2.0 MB") || !strings.Contains(v.Content, "o: open") {
+		t.Error("expected inline image, size and open hint")
 	}
 }
 
@@ -114,16 +109,15 @@ func TestMaxMsgOffset_CountsAttachmentLines(t *testing.T) {
 	att := api.Attachment{Type: "img", ID: "mxc://x/1", FileName: "pic.jpg"}
 	m := Model{
 		mode:   ModeConversation,
-		height: 8, // visibleRows = 6
+		height: 6, // Four body rows, including one row for the thumbnail.
 		messages: []api.Message{
 			{ID: "m1", Text: "one"},
 			{ID: "m2", Text: "two", Attachments: []api.Attachment{att}},
 			{ID: "m3", Text: "three"},
 		},
-		mediaPreviews: map[string]mediaPreview{"mxc://x/1": {lines: []string{"r1", "r2", "r3"}}},
+		mediaPreviews: map[string]mediaPreview{"mxc://x/1": {pic: image.NewRGBA(image.Rect(0, 0, 80, 40))}},
 	}
-	// Heights: m1=1, m2=5 (main + 3 preview + caption), m3=1. From m1 that is
-	// 7 lines > 6, so the bottom pin lands on m2.
+	// The thumbnail and caption push m1 out, but m2 and m3 still fit.
 	if got := m.maxMsgOffset(); got != 1 {
 		t.Errorf("maxMsgOffset() = %d, want 1", got)
 	}

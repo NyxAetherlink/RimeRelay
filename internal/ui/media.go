@@ -24,17 +24,15 @@ const (
 	previewMaxRows = 16
 )
 
-// mediaPreview is one attachment's rendered inline preview. A nil lines slice
-// with no error means the load is still in flight.
 type mediaPreview struct {
-	lines []string
-	err   error
+	pic image.Image
+	err error
 }
 
 type mediaPreviewMsg struct {
-	key   string
-	lines []string
-	err   error
+	key string
+	pic image.Image
+	err error
 }
 
 type openResultMsg struct{ err error }
@@ -50,9 +48,8 @@ func previewKey(msg api.Message, att api.Attachment) string {
 	return msg.ID
 }
 
-// previewable reports whether an attachment gets an inline half-block preview.
 func previewable(att api.Attachment) bool {
-	return att.Type == "img"
+	return att.Type == "img" || att.Type == "image" || strings.HasPrefix(att.MimeType, "image/")
 }
 
 // assetURL is what we hand to DownloadAsset: the mxc ID when present, else
@@ -64,31 +61,59 @@ func assetURL(att api.Attachment) string {
 	return att.SrcURL
 }
 
-// loadPreviewsCmd starts preview loads for every image attachment in the open
-// conversation that has no cache entry yet, marking each as in flight.
+// Limit both the lifetime of decoded images and concurrent decodes. Each
+// completion frees a slot for another picture in the visible conversation.
 func (m *Model) loadPreviewsCmd() tea.Cmd {
-	if m.mediaPreviews == nil {
-		m.mediaPreviews = map[string]mediaPreview{}
+	if m.mode != ModeConversation && m.mode != ModeInsert && m.mode != ModeReact {
+		m.mediaPreviews = nil
+		return nil
 	}
-	cols := max(8, min(previewMaxCols, m.threadWidth()-9))
-	var cmds []tea.Cmd
-	for _, msg := range m.messages {
+	if m.client == nil || m.loadingMsgs {
+		return nil
+	}
+	var wanted map[string]string
+	var order []string
+	for i, remaining := m.msgOffset, m.visibleRows(); i < len(m.messages) && remaining > 0; i++ {
+		msg := m.messages[i]
 		for _, att := range msg.Attachments {
 			if !previewable(att) {
 				continue
 			}
-			key := previewKey(msg, att)
-			if _, ok := m.mediaPreviews[key]; ok {
-				continue
+			if wanted == nil {
+				wanted = make(map[string]string)
 			}
-			m.mediaPreviews[key] = mediaPreview{}
-			cmds = append(cmds, m.loadPreviewCmd(key, assetURL(att), cols))
+			key := previewKey(msg, att)
+			if _, ok := wanted[key]; !ok {
+				order = append(order, key)
+			}
+			wanted[key] = assetURL(att)
 		}
+		remaining -= m.msgLines(i)
+	}
+	for key := range m.mediaPreviews {
+		if _, ok := wanted[key]; !ok {
+			delete(m.mediaPreviews, key)
+		}
+	}
+	var cmds []tea.Cmd
+	for _, key := range order {
+		if m.decoding >= 2 {
+			break
+		}
+		if _, ok := m.mediaPreviews[key]; ok {
+			continue
+		}
+		if m.mediaPreviews == nil {
+			m.mediaPreviews = make(map[string]mediaPreview)
+		}
+		m.mediaPreviews[key] = mediaPreview{}
+		m.decoding++
+		cmds = append(cmds, m.loadPreviewCmd(key, wanted[key]))
 	}
 	return tea.Batch(cmds...)
 }
 
-func (m Model) loadPreviewCmd(key, src string, cols int) tea.Cmd {
+func (m Model) loadPreviewCmd(key, src string) tea.Cmd {
 	client := m.client
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -104,12 +129,8 @@ func (m Model) loadPreviewCmd(key, src string, cols int) tea.Cmd {
 			return mediaPreviewMsg{key: key, err: err}
 		}
 		defer f.Close()
-		img, _, err := image.Decode(f)
-		if err != nil {
-			return mediaPreviewMsg{key: key, err: err}
-		}
-		rows := max(2, min(previewMaxRows, m.visibleRows()-5))
-		return mediaPreviewMsg{key: key, lines: renderHalfBlocks(img, cols, rows)}
+		img, err := decodeThumbnail(f)
+		return mediaPreviewMsg{key: key, pic: img, err: err}
 	}
 }
 
